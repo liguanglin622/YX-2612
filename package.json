@@ -1,0 +1,30 @@
+{
+  "name": "litchi-crisp-squish",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A tactile lychee squish scene: fracture, spring-mesh pulp, Web Audio and MediaPipe hand tracking.",
+  "type": "module",
+  "homepage": "https://liguanglin622.github.io/YX-2612/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liguanglin622/YX-2612.git"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

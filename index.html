@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f4e6d8" />
+    <meta
+      name="description"
+      content="荔枝脆皮捏捏：点击脆壳碎裂，拖拽半透明果肉，还可以用摄像头捏合手势控制。Three.js + MediaPipe Hands."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='35' r='23' fill='%23b52b35'/%3E%3Ccircle cx='25' cy='28' r='4' fill='%23e87070' opacity='.65'/%3E%3Ccircle cx='41' cy='42' r='3' fill='%237e1c27' opacity='.5'/%3E%3Cpath d='M32 12c4-7 12-7 15-4-3 7-10 9-15 4Z' fill='%236f8b57'/%3E%3C/svg%3E"
+    />
+    <title>荔枝脆皮捏捏 · Lychee Crisp / Squish</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage" aria-label="可交互的 3D 荔枝场景"></canvas>
+
+      <div class="scrim scrim-top" aria-hidden="true"></div>
+      <div class="scrim scrim-bottom" aria-hidden="true"></div>
+      <div class="grain" aria-hidden="true"></div>
+      <div class="vignette" aria-hidden="true"></div>
+
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">荔</div>
+          <div class="brand-copy">
+            <p class="kicker">Tactile Fruit Study <span>·</span> No. 01</p>
+            <h1>荔枝脆皮捏捏</h1>
+            <p class="brand-en">Lychee Crisp <span>/</span> Squish</p>
+          </div>
+        </div>
+
+        <nav class="tools" aria-label="场景控制">
+          <button id="soundToggle" class="tool is-on" type="button" aria-pressed="true" title="声音 (M)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9.5v5h3.6L13 18.5v-13L7.6 9.5H4Z" />
+              <path class="wave" d="M16.2 8.6a5 5 0 0 1 0 6.8M18.8 6a8.6 8.6 0 0 1 0 12" />
+              <path class="mute-line" d="m16.5 9.5 5 5m0-5-5 5" />
+            </svg>
+            <span class="tool-label" id="soundLabel">声音</span>
+          </button>
+
+          <button id="cameraToggle" class="tool" type="button" aria-pressed="false" title="开启摄像头手势 (C)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="6.5" width="13" height="11" rx="2.5" />
+              <path d="m16 10.5 4.3-2.6v8.2L16 13.5" />
+              <circle cx="9.5" cy="12" r="2.3" />
+            </svg>
+            <span class="tool-label" id="cameraLabel">摄像头</span>
+          </button>
+
+          <button id="resetButton" class="tool" type="button" title="重置 (R)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4.7 9.2A8 8 0 1 1 4 13.4" />
+              <path d="M4.5 4.8v4.7h4.7" />
+            </svg>
+            <span class="tool-label">重置</span>
+          </button>
+        </nav>
+      </header>
+
+      <aside class="steps" aria-label="体验步骤">
+        <div class="step is-active" data-step="crack">
+          <span class="step-num">01</span>
+          <div class="step-copy">
+            <b>点击荔枝</b>
+            <em>Crack the shell</em>
+          </div>
+        </div>
+        <div class="step" data-step="squish">
+          <span class="step-num">02</span>
+          <div class="step-copy">
+            <b>拖拽果肉</b>
+            <em>Squish the pulp</em>
+          </div>
+        </div>
+        <div class="step" data-step="gesture">
+          <span class="step-num">03</span>
+          <div class="step-copy">
+            <b>捏合手势</b>
+            <em>Pinch with camera</em>
+          </div>
+        </div>
+      </aside>
+
+      <p class="meta-right" aria-hidden="true">Litchi chinensis · 100% pulp · realtime webgl</p>
+
+      <div class="tap-cue" id="tapCue" aria-hidden="true">
+        <span class="tap-ring"></span>
+        <span class="tap-pill">点击 · 捏开</span>
+      </div>
+
+      <aside class="cam-panel" id="camPanel" aria-label="手势摄像头画面" aria-hidden="true" inert>
+        <div class="cam-head">
+          <span class="live-dot"></span>
+          <span class="cam-title">Gesture Cam</span>
+          <span class="cam-local">Local</span>
+          <button class="cam-close" id="camClose" type="button" aria-label="关闭摄像头">×</button>
+        </div>
+        <div class="cam-view">
+          <video id="camVideo" class="cam-video" playsinline muted autoplay></video>
+          <canvas id="camCanvas" width="320" height="240"></canvas>
+          <div class="cam-boot" id="camBoot"><span></span><em id="camBootText">正在启动</em></div>
+        </div>
+        <div class="cam-foot">
+          <span id="camStatus">寻找手部…</span>
+          <div class="pinch-meter" title="捏合力度"><i id="pinchFill"></i></div>
+        </div>
+      </aside>
+
+      <div class="hand-cursor" id="handCursor" hidden>
+        <span class="hand-cursor-core"></span>
+        <em>捏</em>
+      </div>
+
+      <div class="hint" id="hint" role="status" aria-live="polite">
+        <span class="hint-dot"></span>
+        <span id="hintText">点击外壳，听一声脆响</span>
+        <span class="hint-sep"></span>
+        <span class="hint-keys">拖拽旋转 · 滚轮缩放</span>
+      </div>
+
+      <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+      <div class="loader" id="loader">
+        <div class="loader-inner">
+          <div class="litchi-mark" aria-hidden="true"></div>
+          <p class="loader-kicker">Tactile Fruit Study · No. 01</p>
+          <h2>荔枝脆皮捏捏</h2>
+          <div class="loader-track"><span id="loaderBar"></span></div>
+          <div class="loader-meta">
+            <span id="loaderStatus">正在唤醒荔枝</span>
+            <span id="loaderPct">0%</span>
+          </div>
+        </div>
+        <p class="loader-foot">Headphones recommended · 建议开启声音</p>
+      </div>
+
+      <div class="fatal" id="fatal" hidden>
+        <div>
+          <h2>无法启动 3D 场景</h2>
+          <p id="fatalMsg">请使用支持 WebGL2 的现代浏览器，或开启硬件加速后重试。</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
