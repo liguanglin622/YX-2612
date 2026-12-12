@@ -9,10 +9,13 @@ import {
 } from './litchi';
 import { FractureSystem, FRAGMENT_COUNT } from './fracture';
 import { SquishSystem } from './squish';
+import { ShellSqueezeSystem } from './shellSquish';
+import roomBackgroundUrl from './assets/room-in-lychee.jpg';
 import { AudioEngine } from './audio';
 import type { HandFrame, HandTracker as HandTrackerInstance } from './handTracking';
 
 const canvas = byId<HTMLCanvasElement>('stage');
+const worldImage = byId<HTMLDivElement>('worldImage');
 const loader = byId<HTMLDivElement>('loader');
 const loaderBar = byId<HTMLSpanElement>('loaderBar');
 const loaderPct = byId<HTMLSpanElement>('loaderPct');
@@ -37,17 +40,26 @@ const toastStack = byId<HTMLDivElement>('toastStack');
 const fatal = byId<HTMLDivElement>('fatal');
 const fatalMsg = byId<HTMLParagraphElement>('fatalMsg');
 const stepElements = Array.from(document.querySelectorAll<HTMLElement>('.step'));
+const squeezeHud = byId<HTMLDivElement>('squeezeHud');
+const squeezeLabel = byId<HTMLElement>('squeezeLabel');
 
 let stage: Stage;
 let rig: LitchiRig;
 let fracture: FractureSystem;
 let squish: SquishSystem;
+let shellSqueeze: ShellSqueezeSystem;
 
 const audio = new AudioEngine();
 let handTracker: HandTrackerInstance | null = null;
 
 let broken = false;
 let mouseDragging = false;
+let shellPressing = false;
+let gestureShellPressing = false;
+let burstTimer = 0;
+let squeezeHudTimer = 0;
+let squeezeHudX = 0;
+let squeezeHudY = 0;
 let gestureActive = false;
 let hasSquished = false;
 let cameraOn = false;
@@ -64,6 +76,10 @@ const raycaster = new THREE.Raycaster();
 const hoverNdc = new THREE.Vector2();
 const effectNdc = new THREE.Vector2();
 const gestureNdc = new THREE.Vector2();
+const parallaxTarget = new THREE.Vector2();
+const parallaxCurrent = new THREE.Vector2();
+const lastSqueezePoint = new THREE.Vector3();
+let hasSqueezePoint = false;
 
 const bootStartedAt = performance.now();
 const prefersReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -114,6 +130,8 @@ async function boot(): Promise<void> {
 
   fracture = new FractureSystem(rig.group, rig.shellMesh, rig.shellMaterial);
   fracture.prepare(FRAGMENT_COUNT);
+  // Install the shader dent only after shards have cloned the untouched material.
+  shellSqueeze = new ShellSqueezeSystem(rig.shellMesh, rig.shellMaterial);
   squish = new SquishSystem(rig.fleshMesh, rig.fleshGeometry);
 
   stage.fitToBounds(rig.bounds);
@@ -127,6 +145,7 @@ async function boot(): Promise<void> {
         rig,
         fracture,
         squish,
+        shellSqueeze,
         burstAt,
         resetExperience,
         audio,
@@ -168,8 +187,13 @@ function tick(now: number): void {
   stage.timer.update(now);
   const dt = Math.min(stage.timer.getDelta(), 0.05);
 
+  updateWorldParallax(dt);
   stage.controls.update();
   fracture.update(dt);
+  shellSqueeze.update(dt);
+  if (shellPressing || gestureShellPressing) {
+    updateSqueezeHud(squeezeHudX, squeezeHudY, shellSqueeze.amount);
+  }
   squish.update(dt);
 
   if (handTracker?.hasCamera) {
@@ -184,6 +208,7 @@ function tick(now: number): void {
 // ------------------------------------------------------------------ UI
 
 function setupUI(): void {
+  worldImage.style.backgroundImage = `url("${roomBackgroundUrl}")`;
   document.addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
   document.addEventListener('keydown', unlockAudio, { once: true, capture: true });
 
@@ -267,13 +292,27 @@ function setupPointerEvents(): void {
 function onPointerDown(event: PointerEvent): void {
   if (event.target !== canvas) return;
   if (event.pointerType === 'mouse' && event.button !== 0) return;
-  if (mouseDragging) return;
+  if (mouseDragging || shellPressing) return;
   void audio.unlock();
 
-  const ndc = toNdc(event.clientX, event.clientY);
+  const ndc = toNdc(event.clientX, event.clientY).clone();
   downInfo = { x: event.clientX, y: event.clientY, time: performance.now(), ndc };
 
-  if (!broken) return;
+  if (!broken) {
+    if (gestureShellPressing) endShellGesture(false);
+    if (shellSqueeze.press(ndc, stage.camera)) {
+      shellPressing = true;
+      rememberSqueezePoint(ndc);
+      stage.controls.enabled = false;
+      stage.setAutoRotate(false);
+      canvas.classList.add('is-shell-squeezing');
+      showSqueezeHud(event.clientX, event.clientY, shellSqueeze.amount);
+      audio.playSquish(0.52);
+      event.stopPropagation();
+      event.preventDefault();
+    }
+    return;
+  }
   if (gestureActive) endGesture();
 
   if (squish.tryGrab(ndc, stage.camera)) {
@@ -290,9 +329,19 @@ function onPointerDown(event: PointerEvent): void {
 }
 
 function onPointerMove(event: PointerEvent): void {
+  updatePointerParallax(event.clientX, event.clientY);
+
   if (mouseDragging) {
     const ndc = toNdc(event.clientX, event.clientY);
     squish.drag(ndc, stage.camera);
+    return;
+  }
+
+  if (shellPressing) {
+    const ndc = toNdc(event.clientX, event.clientY);
+    shellSqueeze.drag(ndc, stage.camera);
+    rememberSqueezePoint(ndc);
+    updateSqueezeHud(event.clientX, event.clientY, shellSqueeze.amount);
     return;
   }
 
@@ -330,6 +379,14 @@ function onPointerMove(event: PointerEvent): void {
 }
 
 function onPointerUp(event: PointerEvent): void {
+  if (shellPressing) {
+    const ndc = toNdc(event.clientX, event.clientY).clone();
+    if (raycastShell(ndc)) rememberSqueezePoint(ndc);
+    finishShellSqueeze(true);
+    downInfo = null;
+    return;
+  }
+
   if (mouseDragging) {
     finishMouseDrag();
     downInfo = null;
@@ -356,6 +413,8 @@ function onPointerCancel(): void {
 }
 
 function cancelPointer(): void {
+  if (shellPressing) finishShellSqueeze(false);
+  if (gestureShellPressing) endShellGesture(false);
   if (mouseDragging) finishMouseDrag();
   if (gestureActive) endGesture();
   downInfo = null;
@@ -382,6 +441,83 @@ function toNdc(clientX: number, clientY: number): THREE.Vector2 {
   return effectNdc;
 }
 
+function rememberSqueezePoint(ndc: THREE.Vector2): void {
+  const hit = raycastShell(ndc);
+  if (!hit) return;
+  lastSqueezePoint.copy(hit);
+  hasSqueezePoint = true;
+}
+
+function finishShellSqueeze(crack: boolean): void {
+  if (!shellPressing) return;
+  shellPressing = false;
+  stage.controls.enabled = true;
+  canvas.classList.remove('is-shell-squeezing');
+  shellSqueeze.release();
+  hideSqueezeHud();
+
+  if (crack && hasSqueezePoint) {
+    scheduleShellBurst(lastSqueezePoint.clone());
+  } else {
+    hasSqueezePoint = false;
+  }
+}
+
+function scheduleShellBurst(point: THREE.Vector3): void {
+  if (broken) return;
+  window.clearTimeout(burstTimer);
+  burstTimer = window.setTimeout(() => {
+    burstTimer = 0;
+    if (!broken) burstAt(point);
+  }, 72);
+}
+
+function updateSqueezeHud(x: number, y: number, amount: number): void {
+  squeezeHudX = x;
+  squeezeHudY = y;
+  window.clearTimeout(squeezeHudTimer);
+  squeezeHud.hidden = false;
+  squeezeHud.classList.add('is-visible');
+  squeezeHud.style.left = `${x.toFixed(1)}px`;
+  squeezeHud.style.top = `${y.toFixed(1)}px`;
+  squeezeHud.style.setProperty('--press', THREE.MathUtils.clamp(amount, 0, 1).toFixed(3));
+  const strong = amount > 0.3;
+  squeezeHud.classList.toggle('is-strong', strong);
+  squeezeLabel.textContent = strong ? '松手 · 掰开' : amount > 0.12 ? '再用力一点' : '轻轻捏住';
+}
+
+function showSqueezeHud(x: number, y: number, amount: number): void {
+  squeezeHud.hidden = false;
+  requestAnimationFrame(() => {
+    squeezeHud.classList.add('is-visible');
+  });
+  updateSqueezeHud(x, y, amount);
+}
+
+function hideSqueezeHud(): void {
+  squeezeHud.classList.remove('is-visible', 'is-strong');
+  window.clearTimeout(squeezeHudTimer);
+  squeezeHudTimer = window.setTimeout(() => {
+    if (!squeezeHud.classList.contains('is-visible')) squeezeHud.hidden = true;
+  }, 260);
+}
+
+function updatePointerParallax(x: number, y: number): void {
+  if (prefersReducedMotion) return;
+  parallaxTarget.set(
+    (x / Math.max(window.innerWidth, 1) - 0.5) * -16,
+    (y / Math.max(window.innerHeight, 1) - 0.5) * -12,
+  );
+}
+
+function updateWorldParallax(dt: number): void {
+  if (!worldImage || prefersReducedMotion) return;
+  const ease = 1 - Math.exp(-dt * 3.4);
+  parallaxCurrent.lerp(parallaxTarget, ease);
+  worldImage.style.setProperty('--world-x', `${parallaxCurrent.x.toFixed(2)}px`);
+  worldImage.style.setProperty('--world-y', `${parallaxCurrent.y.toFixed(2)}px`);
+}
+
 // ------------------------------------------------------------------ actions
 
 function raycastShell(ndc: THREE.Vector2): THREE.Vector3 | null {
@@ -399,6 +535,8 @@ function burstAt(point: THREE.Vector3): void {
   if (broken) return;
   broken = true;
   hasSquished = false;
+  hasSqueezePoint = false;
+  document.body.classList.add('is-cracked');
   stage.setAutoRotate(false);
   fracture.burst(point);
   rig.seedMesh.visible = true;
@@ -406,14 +544,18 @@ function burstAt(point: THREE.Vector3): void {
   audio.playCrack(1);
   stage.shake(0.045, 0.42);
   tapCue.classList.add('is-hidden');
-  hintText.textContent = '按住果肉拖一拖，松手会 Q 弹回弹';
+  hintText.textContent = '按住果肉捏一捏，松手会 Q 弹回弹';
   updateSteps();
-  toast('咔嚓。现在捏一捏果肉。');
+  toast('咔嚓。果肉从壳里弹出来了，继续捏。');
   if ('vibrate' in navigator) navigator.vibrate?.(18);
 }
 
 function resetExperience(): void {
   if (!squish) return;
+  window.clearTimeout(burstTimer);
+  burstTimer = 0;
+  if (shellPressing) finishShellSqueeze(false);
+  if (gestureShellPressing) endShellGesture(false);
   if (!broken) {
     stage.controls.reset();
     stage.setAutoRotate(true);
@@ -433,12 +575,16 @@ function resetExperience(): void {
   hasSquished = false;
   rig.seedMesh.visible = false;
   fracture.reset();
+  shellSqueeze.reset();
   squish.reset();
+  hasSqueezePoint = false;
+  document.body.classList.remove('is-cracked');
+  hideSqueezeHud();
   stage.controls.reset();
   stage.setAutoRotate(!cameraOn);
   stage.shake(0.018, 0.22);
   tapCue.classList.remove('is-hidden');
-  hintText.textContent = '点击外壳，听一声脆响';
+  hintText.textContent = '按住外壳揉一揉，松手掰开';
   updateSteps();
   audio.playPop();
   toast('荔枝重新长好了 · 再来一次。');
@@ -529,7 +675,7 @@ async function startCamera(): Promise<void> {
     camBoot.classList.add('is-hidden');
     setCameraStatus('张手移动 · 捏合抓取');
     updateSteps();
-    toast('手势已开启：张开手掌移动，捏合抓取果肉。');
+    toast('手势已开启：张开手掌移动，捏合揉壳或抓取果肉。');
   } catch (error) {
     if (session !== cameraSession) return;
     console.error('Camera / hand model failed', error);
@@ -571,6 +717,7 @@ function stopCamera(): void {
   pinchFill.style.transform = 'scaleX(0)';
   setCameraStatus('摄像头已关闭');
 
+  if (gestureShellPressing) endShellGesture(false);
   if (gestureActive) endGesture();
   if (!broken) stage.setAutoRotate(true);
   updateSteps();
@@ -596,16 +743,19 @@ function cameraErrorMessage(error: unknown): string {
 function handleHandFrame(frame: HandFrame): void {
   if (!cameraOn) return;
 
+  let handX = 0;
+  let handY = 0;
+
   if (frame.present) {
     handCursor.hidden = false;
-    const x = (frame.ndc.x * 0.5 + 0.5) * window.innerWidth;
-    const y = (-frame.ndc.y * 0.5 + 0.5) * window.innerHeight;
-    handCursor.style.left = `${x.toFixed(1)}px`;
-    handCursor.style.top = `${y.toFixed(1)}px`;
+    handX = (frame.ndc.x * 0.5 + 0.5) * window.innerWidth;
+    handY = (-frame.ndc.y * 0.5 + 0.5) * window.innerHeight;
+    handCursor.style.left = `${handX.toFixed(1)}px`;
+    handCursor.style.top = `${handY.toFixed(1)}px`;
     handCursor.classList.toggle('is-pinching', frame.pinching);
     pinchFill.style.transform = `scaleX(${frame.pinchStrength.toFixed(3)})`;
 
-    if (gestureActive) {
+    if (gestureActive || gestureShellPressing) {
       handCursor.classList.add('is-over-target');
     } else if (performance.now() - lastGestureHoverCheck > 100) {
       lastGestureHoverCheck = performance.now();
@@ -615,26 +765,40 @@ function handleHandFrame(frame: HandFrame): void {
       );
     }
 
-    if (frame.pinching) setCameraStatus('捏合中 · 保持并拖拽');
-    else setCameraStatus('张开手掌 · 移动光标');
+    if (frame.pinching) {
+      setCameraStatus(broken ? '捏合中 · 拖拽果肉' : '捏合中 · 松手掰开');
+    } else {
+      setCameraStatus('张开手掌 · 移动光标');
+    }
   } else {
     handCursor.hidden = true;
-    handCursor.classList.remove('is-pinching', 'is-over-target');
+    handCursor.classList.remove('is-pinching', 'is-over-target', 'is-charging');
     pinchFill.style.transform = 'scaleX(0)';
     setCameraStatus('把手放进画面');
   }
 
-  if (frame.justReleased || (!frame.present && gestureActive)) {
-    endGesture();
+  if (frame.justReleased) {
+    if (gestureShellPressing) endShellGesture(true);
+    if (gestureActive) endGesture();
   }
 
-  if (!frame.present) return;
+  if (!frame.present) {
+    if (gestureShellPressing) endShellGesture(false);
+    if (gestureActive) endGesture();
+    return;
+  }
 
-  if (frame.justPinched && !mouseDragging) {
+  if (frame.justPinched && !mouseDragging && !shellPressing) {
     void audio.unlock();
     if (!broken) {
-      const hit = raycastShell(gestureNdc.set(frame.ndc.x, frame.ndc.y));
-      if (hit) burstAt(hit);
+      const ndc = gestureNdc.set(frame.ndc.x, frame.ndc.y);
+      if (shellSqueeze.press(ndc, stage.camera)) {
+        gestureShellPressing = true;
+        rememberSqueezePoint(ndc.clone());
+        handCursor.classList.add('is-charging');
+        updateSqueezeHud(handX, handY, shellSqueeze.amount);
+        audio.playSquish(0.52);
+      }
     } else if (!gestureActive) {
       if (squish.tryGrab(gestureNdc.set(frame.ndc.x, frame.ndc.y), stage.camera)) {
         gestureActive = true;
@@ -642,6 +806,17 @@ function handleHandFrame(frame: HandFrame): void {
         updateSteps();
         audio.playSquish(0.8);
       }
+    }
+  }
+
+  if (gestureShellPressing) {
+    if (frame.pinching) {
+      const ndc = gestureNdc.set(frame.ndc.x, frame.ndc.y);
+      shellSqueeze.drag(ndc, stage.camera);
+      rememberSqueezePoint(ndc);
+      updateSqueezeHud(handX, handY, shellSqueeze.amount);
+    } else {
+      endShellGesture(true);
     }
   }
 
@@ -656,6 +831,7 @@ function handleHandFrame(frame: HandFrame): void {
   if (
     frame.pinching &&
     !gestureActive &&
+    !gestureShellPressing &&
     !mouseDragging &&
     broken &&
     performance.now() - lastGestureGrabCheck > 90
@@ -670,6 +846,21 @@ function handleHandFrame(frame: HandFrame): void {
   }
 
   if (gestureActive && !frame.pinching) endGesture();
+}
+
+function endShellGesture(crack: boolean): void {
+  if (!gestureShellPressing) return;
+  gestureShellPressing = false;
+  shellSqueeze.release();
+  handCursor.classList.remove('is-charging');
+  hideSqueezeHud();
+  audio.playRelease(0.22);
+
+  if (crack && hasSqueezePoint) {
+    scheduleShellBurst(lastSqueezePoint.clone());
+  } else {
+    hasSqueezePoint = false;
+  }
 }
 
 function endGesture(): void {

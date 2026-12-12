@@ -29,8 +29,6 @@ interface StageState {
   elapsed: number;
 }
 
-const CREAM = '#f5e7da';
-
 /**
  * A minimal "product film" set: warm paper gradient, studio reflections,
  * soft floor shadow and one gently orbiting camera.
@@ -39,7 +37,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    alpha: false,
+    alpha: true,
     powerPreference: 'high-performance',
   });
 
@@ -51,11 +49,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   renderer.toneMappingExposure = 0.92;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.setClearColor(CREAM, 1);
+  renderer.setClearColor(0x000000, 0);
 
+  // The illustrated lychee-room lives behind the transparent WebGL canvas, so
+  // the fruit can share the same light and atmosphere without looking pasted on.
   const scene = new THREE.Scene();
-  scene.background = createBackdrop();
-  scene.backgroundIntensity = 1;
 
   const camera = new THREE.PerspectiveCamera(
     30,
@@ -92,10 +90,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   // ---------------------------------------------------------------- lights
 
-  const hemi = new THREE.HemisphereLight(0xfff2e5, 0x43241e, 0.55);
+  const hemi = new THREE.HemisphereLight(0xffead8, 0x2a110d, 0.72);
   scene.add(hemi);
 
-  const key = new THREE.DirectionalLight(0xffe4cb, 1.5);
+  const key = new THREE.DirectionalLight(0xffdfc2, 1.72);
   key.position.set(3.6, 5.2, 4.2);
   key.castShadow = true;
   key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
@@ -110,15 +108,15 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   key.shadow.radius = 7;
   scene.add(key);
 
-  const fill = new THREE.DirectionalLight(0xcfe0ff, 0.55);
+  const fill = new THREE.DirectionalLight(0x9fc5d4, 0.42);
   fill.position.set(-5.4, 1.2, 3.6);
   scene.add(fill);
 
-  const rim = new THREE.DirectionalLight(0xffa68f, 1.1);
+  const rim = new THREE.DirectionalLight(0xff8d75, 1.45);
   rim.position.set(-1.8, 3.2, -5.2);
   scene.add(rim);
 
-  const bounce = new THREE.PointLight(0xffd3b8, 0.8, 7, 2);
+  const bounce = new THREE.PointLight(0xffb68f, 1.0, 7, 2);
   bounce.position.set(-0.5, -1.8, 1.6);
   scene.add(bounce);
 
@@ -304,48 +302,5 @@ function createMoteTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-/** Warm, slightly out-of-focus paper backdrop. Drawn once, no network needed. */
-function createBackdrop(): THREE.CanvasTexture {
-  const size = 1024;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('2D canvas unavailable');
-
-  const base = ctx.createLinearGradient(0, 0, size * 0.2, size);
-  base.addColorStop(0, '#fbf2e8');
-  base.addColorStop(0.4, '#f3e0cf');
-  base.addColorStop(0.74, '#e8cbb7');
-  base.addColorStop(1, '#dcb6a1');
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, size, size);
-
-  const blob = (x: number, y: number, radius: number, inner: string, outer: string) => {
-    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
-    gradient.addColorStop(0, inner);
-    gradient.addColorStop(1, outer);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-  };
-
-  // A warm blush behind the fruit + cool daylight from the upper left.
-  blob(size * 0.6, size * 0.48, size * 0.52, 'rgba(211, 119, 101, 0.36)', 'rgba(211, 119, 101, 0)');
-  blob(size * 0.18, size * 0.14, size * 0.5, 'rgba(255, 253, 247, 0.68)', 'rgba(255, 253, 247, 0)');
-  blob(size * 0.92, size * 0.82, size * 0.46, 'rgba(150, 78, 66, 0.22)', 'rgba(150, 78, 66, 0)');
-
-  // Very soft table edge at the bottom keeps the object grounded.
-  const floor = ctx.createLinearGradient(0, size * 0.68, 0, size);
-  floor.addColorStop(0, 'rgba(173, 104, 86, 0)');
-  floor.addColorStop(1, 'rgba(141, 74, 62, 0.18)');
-  ctx.fillStyle = floor;
-  ctx.fillRect(0, size * 0.68, size, size * 0.32);
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
   return texture;
 }

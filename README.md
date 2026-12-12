@@ -1,18 +1,18 @@
-# 荔枝脆皮捏捏 · Lychee Crisp / Squish
+# 荔枝里的房间 · Lychee Room / Tactile Squish
 
 **在线试玩：<https://liguanglin622.github.io/YX-2612/>**
 
-一个用 **Vite + TypeScript + Three.js** 搭建的「荔枝脆皮捏捏」交互场景。
+一个用 **Vite + TypeScript + Three.js** 搭建的「荔枝里的房间」交互场景。用户提供的荔枝房间 3D 图作为可呼吸的游戏背景，前景是一颗可揉捏、可掰开的实时 3D 荔枝。
 
-点一下荔枝，脆壳裂成 14 片飞散；按住半透明果肉拖拽，松手后阻尼弹簧回弹。还可以打开笔记本摄像头，用 **MediaPipe Hand Landmarker** 的拇指—食指捏合手势控制果肉。
+按住外壳时，表面会在指针下产生局部凹陷、整体压扁和压力环反馈；松手后脆壳裂成 14 片飞散。继续按住半透明果肉拖拽，表面会产生高斯形变、湿亮高光和回弹水珠，松手后由阻尼弹簧带回 Q 弹手感。也可以打开笔记本摄像头，用 **MediaPipe Hand Landmarker** 的拇指—食指捏合手势完成同一套动作。
 
-![初始画面](docs/preview-initial.webp)
+![荔枝里的房间](docs/preview-room.jpg)
 
-| 掰开脆壳 | 摄像头手势 |
-| --- | --- |
-| ![掰开脆壳](docs/preview-cracked.webp) | ![摄像头手势](docs/preview-gesture.webp) |
+| 揉捏脆壳 | 果肉压扁 / 水珠 | 掰开脆壳 |
+| --- | --- | --- |
+| ![揉捏脆壳](docs/preview-press-room.jpg) | ![果肉压扁](docs/preview-squish-room.jpg) | ![掰开脆壳](docs/preview-cracked-room.jpg) |
 
-> 摄像头预览截图中使用的是本地测试画面。
+> 背景图来自用户提供的「荔枝房间」视觉资产；前景荔枝、碎片、果肉形变与粒子均由 WebGL 实时生成。
 
 ## 快速开始
 
@@ -43,12 +43,11 @@ pnpm preview   # 本地预览生产构建
 
 ## 怎么玩
 
-- **点击 / 轻触荔枝**：脆壳碎裂，同时播放 Web Audio 合成的「咔嚓」声。
-- **按住果肉拖动**：拖拽点附近会拉伸 / 凹陷；松手后回弹。
+- **按住 / 轻触荔枝**：外壳在指针下凹陷、整体轻轻压扁，压力环随捏合时长增长；松手后脆壳碎裂，同时播放 Web Audio 合成的「咔嚓」声。
+- **按住果肉拖动**：拖拽点附近会拉伸 / 凹陷，壳内果肉表面变得更湿亮；松手时回弹并溅出几颗小水珠。
 - **摄像头按钮**：请求摄像头权限并加载本地 MediaPipe 模型。
   - 张开手掌：屏幕上的红点跟随手掌移动。
-  - 拇指与食指捏合：若红点悬停在果肉上则抓住并拖拽；张开即释放回弹。
-  - 红点悬停在荔枝上捏合，也可以直接掰开外壳。
+  - 拇指与食指捏合：若红点悬停在脆壳上，先揉捏再松开掰开；若悬停在果肉上则抓住并拖拽，张开即释放回弹。
 - **重置**：荔枝重新长好。
 - **声音**：开关音效（首次交互后才创建 AudioContext）。
 - 快捷键：`R` 重置 · `M` 静音 · `C` 摄像头 · `Esc` 关闭摄像头。
@@ -66,10 +65,12 @@ litchi-squish/
 │  └─ mediapipe/wasm/         # MediaPipe WASM（首次开摄像头才加载）
 ├─ src/
 │  ├─ main.ts                 # 装配、主循环、指针 / 手势映射、降级与提示
-│  ├─ scene.ts                # 渲染器、渐变背景、灯光、柔影、相机、OrbitControls
+│  ├─ scene.ts                # 透明 WebGL 舞台、灯光、柔影、相机、OrbitControls
+│  ├─ assets/                 # 用户提供的荔枝房间背景图（构建时压缩）
 │  ├─ litchi.ts               # GLB 加载、Shell / Flesh / Seed 两层结构、材质
 │  ├─ fracture.ts             # 预切碎片、飞散、重力、阻尼、淡出、火花
-│  ├─ squish.ts               # 果肉局部网格变形 + 弹簧回弹
+│  ├─ shellSquish.ts          # 脆壳顶点着色器凹陷 + 挤压弹簧
+│  ├─ squish.ts               # 果肉局部网格变形 + 弹簧回弹 + 水珠粒子
 │  ├─ audio.ts                # 纯 Web Audio 合成：脆裂 / 捏 / 回弹 / pop
 │  ├─ handTracking.ts         # MediaPipe HandLandmarker + 摄像头 + 捏合判定
 │  └─ style.css               # 视觉系统与响应式布局
@@ -170,6 +171,20 @@ displacement += velocity * dt
 
 松手时 target 归零，刚度降低、阻尼略增，产生一点过冲的「Q 弹」手感。法线每帧重算，保证高光跟着形变走。
 
+### 脆壳揉捏
+
+脆壳仍使用原始 GLB 网格，不在 CPU 上修改 11 万级三角面。`shellSquish.ts` 在 `MeshPhysicalMaterial` 编译阶段注入一小段顶点着色器：
+
+```text
+dent     = exp(-distance(position, touch)² · 12)
+shoulder = exp(-((distance - 0.44) · 7.5)²)
+position += pushDirection · dent · pressure · 0.29
+position.xz *= 1 + pressure · shoulder · 0.042
+position.y  *= 1 - pressure · 0.038
+```
+
+按下时压力按弹簧逼近目标值，移动指针会更新着色器里的接触点，所以凹陷会跟着手指走。碎片在着色器安装前已经复制材质，因此飞散后的脆壳不会继承这层形变。松手后约 72ms 才触发碎裂，让「回弹 → 咔嚓」的节奏可被看见和听见。
+
 ### 音效
 
 `audio.ts` 不加载任何音频文件：
@@ -207,7 +222,7 @@ displacement += velocity * dt
 - 推荐：Chrome / Edge 最新版、Safari 17+、Firefox 最新版。
 - 需要 WebGL2；`MeshPhysicalMaterial.transmission` 在低端 GPU 上开销较高，移动端会自动把 DPR 限制在 1.75、阴影图降到 1024。
 - 外壳 110k 三角面、果肉 8.4k 顶点；点击前只渲染外壳，掰开后外壳隐藏、只渲染碎片 + 果肉。
-- 首次页面只加载 JS/CSS + 1.6MB GLB；MediaPipe 相关资源在开启摄像头时才动态加载（`handTracking` 是独立 chunk）。
+- 首次页面加载 JS/CSS + 1.6MB GLB + 约 0.5MB 背景图；MediaPipe 相关资源在开启摄像头时才动态加载（`handTracking` 是独立 chunk）。背景使用合成图层和轻微视差，不参与每帧 WebGL 绘制。
 
 ## 部署
 

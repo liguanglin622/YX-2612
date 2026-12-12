@@ -3,19 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f4e6d8" />
+    <meta name="theme-color" content="#160c0a" />
     <meta
       name="description"
-      content="荔枝脆皮捏捏：点击脆壳碎裂，拖拽半透明果肉，还可以用摄像头捏合手势控制。Three.js + MediaPipe Hands."
+      content="荔枝里的房间：按住揉捏脆壳，剥开后拖拽半透明果肉，也可以用摄像头捏合手势控制。Three.js + MediaPipe Hands."
     />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='35' r='23' fill='%23b52b35'/%3E%3Ccircle cx='25' cy='28' r='4' fill='%23e87070' opacity='.65'/%3E%3Ccircle cx='41' cy='42' r='3' fill='%237e1c27' opacity='.5'/%3E%3Cpath d='M32 12c4-7 12-7 15-4-3 7-10 9-15 4Z' fill='%236f8b57'/%3E%3C/svg%3E"
     />
-    <title>荔枝脆皮捏捏 · Lychee Crisp / Squish</title>
+    <title>荔枝里的房间 · Lychee Room / Squish</title>
   </head>
   <body>
     <div id="app">
+      <div class="world-scene" aria-hidden="true">
+        <div class="world-image" id="worldImage"></div>
+        <div class="world-reflection"></div>
+        <div class="world-spores">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+      </div>
+
       <canvas id="stage" aria-label="可交互的 3D 荔枝场景"></canvas>
 
       <div class="scrim scrim-top" aria-hidden="true"></div>
@@ -27,9 +35,9 @@
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">荔</div>
           <div class="brand-copy">
-            <p class="kicker">Tactile Fruit Study <span>·</span> No. 01</p>
-            <h1>荔枝脆皮捏捏</h1>
-            <p class="brand-en">Lychee Crisp <span>/</span> Squish</p>
+            <p class="kicker">Room Reverie <span>·</span> No. 01</p>
+            <h1>荔枝里的房间</h1>
+            <p class="brand-en">Lychee Room <span>/</span> Tactile Squish</p>
           </div>
         </div>
 
@@ -66,8 +74,8 @@
         <div class="step is-active" data-step="crack">
           <span class="step-num">01</span>
           <div class="step-copy">
-            <b>点击荔枝</b>
-            <em>Crack the shell</em>
+            <b>按住揉捏</b>
+            <em>Squeeze the shell</em>
           </div>
         </div>
         <div class="step" data-step="squish">
@@ -86,11 +94,17 @@
         </div>
       </aside>
 
-      <p class="meta-right" aria-hidden="true">Litchi chinensis · 100% pulp · realtime webgl</p>
+      <aside class="world-caption" aria-hidden="true">
+        <span>ROOM INSIDE A LYCHEE</span>
+        <i></i>
+        <em>一颗荔枝，一间会呼吸的房间</em>
+      </aside>
+
+      <p class="meta-right" aria-hidden="true">Litchi chinensis · Room reverie · realtime webgl</p>
 
       <div class="tap-cue" id="tapCue" aria-hidden="true">
         <span class="tap-ring"></span>
-        <span class="tap-pill">点击 · 捏开</span>
+        <span class="tap-pill">按住 · 揉一揉</span>
       </div>
 
       <aside class="cam-panel" id="camPanel" aria-label="手势摄像头画面" aria-hidden="true" inert>
@@ -118,9 +132,14 @@
 
       <div class="hint" id="hint" role="status" aria-live="polite">
         <span class="hint-dot"></span>
-        <span id="hintText">点击外壳，听一声脆响</span>
+        <span id="hintText">按住外壳揉一揉，松手掰开</span>
         <span class="hint-sep"></span>
-        <span class="hint-keys">拖拽旋转 · 滚轮缩放</span>
+        <span class="hint-keys">轻点也能直接剥开</span>
+      </div>
+
+      <div class="squeeze-hud" id="squeezeHud" hidden aria-hidden="true">
+        <span class="squeeze-orbit"><i></i></span>
+        <em id="squeezeLabel">轻轻捏住</em>
       </div>
 
       <div class="toast-stack" id="toastStack" aria-live="polite"></div>
@@ -128,8 +147,8 @@
       <div class="loader" id="loader">
         <div class="loader-inner">
           <div class="litchi-mark" aria-hidden="true"></div>
-          <p class="loader-kicker">Tactile Fruit Study · No. 01</p>
-          <h2>荔枝脆皮捏捏</h2>
+          <p class="loader-kicker">Room Reverie · No. 01</p>
+          <h2>荔枝里的房间</h2>
           <div class="loader-track"><span id="loaderBar"></span></div>
           <div class="loader-meta">
             <span id="loaderStatus">正在唤醒荔枝</span>

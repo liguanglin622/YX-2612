@@ -4,6 +4,14 @@ const GRAB_RADIUS = 0.72;
 const MAX_DRAG = 0.72;
 const PRESS_DEPTH = 0.085;
 
+interface DewBurst {
+  points: THREE.Points;
+  material: THREE.PointsMaterial;
+  velocities: Float32Array;
+  ages: Float32Array;
+  life: number;
+}
+
 /**
  * CPU spring-mesh squish. Each vertex keeps its rest position, a displacement
  * and a velocity; the drag point creates a smooth Gaussian dent that springs
@@ -12,6 +20,8 @@ const PRESS_DEPTH = 0.085;
 export class SquishSystem {
   private readonly mesh: THREE.Mesh;
   private readonly geometry: THREE.BufferGeometry;
+  private readonly material: THREE.MeshPhysicalMaterial;
+  private readonly dewTexture: THREE.CanvasTexture;
   private readonly positionAttribute: THREE.BufferAttribute;
   private readonly rest: Float32Array;
   private readonly displacement: Float32Array;
@@ -30,10 +40,13 @@ export class SquishSystem {
   private revealTime = 0;
   private revealing = false;
   private lastDragPlayed = 0;
+  private dew: DewBurst | null = null;
 
   constructor(mesh: THREE.Mesh, geometry: THREE.BufferGeometry) {
     this.mesh = mesh;
     this.geometry = geometry;
+    this.material = mesh.material as THREE.MeshPhysicalMaterial;
+    this.dewTexture = createDewTexture();
     this.positionAttribute = geometry.getAttribute('position') as THREE.BufferAttribute;
     this.rest = new Float32Array(this.positionAttribute.array as Float32Array);
     this.displacement = new Float32Array(this.rest.length);
@@ -120,9 +133,11 @@ export class SquishSystem {
 
   release(): void {
     if (!this.grabbing) return;
+    const strength = this.dragAmount;
     this.grabbing = false;
     this.animating = true;
     this.dragLocal.set(0, 0, 0);
+    if (strength > 0.08) this.emitDew(strength);
   }
 
   reveal(): void {
@@ -131,6 +146,12 @@ export class SquishSystem {
   }
 
   update(dt: number): void {
+    const liveDrag = this.grabbing ? this.dragAmount : 0;
+    this.material.clearcoat = 0.32 + liveDrag * 0.38;
+    this.material.clearcoatRoughness = 0.26 - liveDrag * 0.12;
+    this.material.roughness = 0.44 - liveDrag * 0.08;
+    this.updateDew(dt);
+
     if (this.revealing) {
       this.revealTime += dt;
       const t = this.revealTime;
@@ -238,6 +259,10 @@ export class SquishSystem {
   }
 
   reset(): void {
+    this.clearDew();
+    this.material.clearcoat = 0.32;
+    this.material.clearcoatRoughness = 0.26;
+    this.material.roughness = 0.44;
     this.grabbing = false;
     this.animating = false;
     this.revealing = false;
@@ -253,6 +278,82 @@ export class SquishSystem {
     this.geometry.computeBoundingSphere();
   }
 
+  private emitDew(strength: number): void {
+    const parent = this.mesh.parent;
+    if (!parent) return;
+    this.clearDew();
+
+    const count = Math.max(8, Math.round(10 + strength * 14));
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    const ages = new Float32Array(count);
+    const origin = this.anchorWorld.clone();
+    parent.worldToLocal(origin);
+
+    for (let i = 0; i < count; i += 1) {
+      const base = i * 3;
+      const angle = Math.random() * Math.PI * 2;
+      const lift = 0.12 + Math.random() * 0.72;
+      positions[base] = origin.x + (Math.random() - 0.5) * 0.14;
+      positions[base + 1] = origin.y + (Math.random() - 0.5) * 0.14;
+      positions[base + 2] = origin.z + 0.02 + Math.random() * 0.12;
+      velocities[base] = Math.cos(angle) * (0.14 + Math.random() * 0.42) * strength;
+      velocities[base + 1] = lift * strength;
+      velocities[base + 2] = Math.sin(angle) * (0.12 + Math.random() * 0.34) * strength;
+      ages[i] = -Math.random() * 0.04;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.PointsMaterial({
+      color: 0xfff1dd,
+      size: 0.035 + strength * 0.018,
+      map: this.dewTexture,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      alphaTest: 0.04,
+      sizeAttenuation: true,
+    });
+    const points = new THREE.Points(geometry, material);
+    points.name = 'PulpDew';
+    points.frustumCulled = false;
+    parent.add(points);
+    this.dew = { points, material, velocities, ages, life: 0.62 + strength * 0.24 };
+  }
+
+  private updateDew(dt: number): void {
+    if (!this.dew) return;
+    const { points, material, velocities, ages, life } = this.dew;
+    const attribute = points.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const positions = attribute.array as Float32Array;
+    let alive = false;
+
+    for (let i = 0; i < ages.length; i += 1) {
+      ages[i] += dt;
+      if (ages[i] < 0) continue;
+      if (ages[i] > life) continue;
+      alive = true;
+      const base = i * 3;
+      velocities[base + 1] -= 3.6 * dt;
+      positions[base] += velocities[base] * dt;
+      positions[base + 1] += velocities[base + 1] * dt;
+      positions[base + 2] += velocities[base + 2] * dt;
+    }
+
+    attribute.needsUpdate = true;
+    material.opacity = Math.max(0, 0.9 * (1 - Math.max(...ages) / life));
+    if (!alive) this.clearDew();
+  }
+
+  private clearDew(): void {
+    if (!this.dew) return;
+    this.dew.points.parent?.remove(this.dew.points);
+    this.dew.points.geometry.dispose();
+    this.dew.material.dispose();
+    this.dew = null;
+  }
+
   private settle(): void {
     this.displacement.fill(0);
     this.velocity.fill(0);
@@ -262,6 +363,25 @@ export class SquishSystem {
     this.geometry.computeVertexNormals();
     this.geometry.computeBoundingSphere();
   }
+}
+
+function createDewTexture(): THREE.CanvasTexture {
+  const size = 48;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('2D canvas unavailable');
+  const gradient = ctx.createRadialGradient(size * 0.42, size * 0.35, 1, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  gradient.addColorStop(0.34, 'rgba(255, 246, 226, 0.95)');
+  gradient.addColorStop(0.78, 'rgba(255, 218, 184, 0.55)');
+  gradient.addColorStop(1, 'rgba(255, 208, 170, 0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 function smoothstep(min: number, max: number, value: number): number {
